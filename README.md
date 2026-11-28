@@ -60,12 +60,12 @@ Add the Queryable extension and its companions to [`pom.xml`](pom.xml):
     <artifactId>quarkus-queryable</artifactId>
     <version>3.0.0</version>
 </dependency>
-<!-- JSON serialization -->
+<!-- Required to serialize generated REST resources as JSON -->
 <dependency>
     <groupId>io.quarkus</groupId>
     <artifactId>quarkus-rest-jackson</artifactId>
 </dependency>
-<!-- JDBC driver: H2 in-memory for the tutorial, use your own in production -->
+<!-- Required by the H2 datasource configured for this tutorial -->
 <dependency>
     <groupId>io.quarkus</groupId>
     <artifactId>quarkus-jdbc-h2</artifactId>
@@ -82,9 +82,18 @@ Add the Queryable extension and its companions to [`pom.xml`](pom.xml):
 </dependency>
 ```
 
-Queryable brings Hibernate ORM REST Data with Panache transitively.
-The JSON extension and the selected JDBC driver must be declared explicitly;
-Queryable does not provide either one.
+Queryable brings Hibernate ORM REST Data with Panache transitively, but does not
+provide JSON serialization or a JDBC driver. Both dependencies above are
+required by this runnable example:
+
+- `quarkus-rest-jackson` serializes and deserializes the JSON payloads exposed
+  by the generated REST endpoints. It can only be removed if the application
+  no longer exchanges JSON or uses a different REST serialization extension.
+- `quarkus-jdbc-h2` supplies the JDBC driver for the in-memory database selected
+  by `application.properties` (`quarkus.datasource.db-kind=h2` and
+  `jdbc:h2:mem:queryable`). To remove it, replace H2 with another supported
+  database and configure that database's driver and connection; removing the
+  dependency alone leaves the datasource without a driver.
 
 Test dependencies: `io.quarkus:quarkus-junit` and `io.rest-assured:rest-assured`.
 
