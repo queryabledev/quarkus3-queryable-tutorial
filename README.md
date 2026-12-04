@@ -1,13 +1,13 @@
 # Quarkus 3 + Queryable 3 Tutorial
 
-> **Version line:** this repository targets **Quarkus 3.39.5** and the
-> **Queryable extension 3.0.0**. These are separate version numbers:
+> **Version line:** this repository targets **Quarkus 3.40.1** and the
+> **Queryable extension 3.17**. These are separate version numbers:
 > Quarkus is the platform/BOM (`io.quarkus.platform:quarkus-bom`), while
 > Queryable is the extension (`io.quarkiverse.queryable:quarkus-queryable`).
 > This tutorial documents the Queryable **3.x** line.
 
-A complete, runnable example of the [Quarkus Queryable](https://github.com/queryabledev/quarkus-queryable)
-extension (version **3.0.0**), following the tutorial at
+A complete, runnable example of the [Quarkus Queryable](https://github.com/quarkiverse/quarkus-queryable)
+extension (version **3.17**), following the tutorial at
 [queryable.dev/quarkus-extension.html](https://queryable.dev/quarkus-extension.html).
 
 Queryable is a Quarkus extension that adds annotation-driven collection filters to
@@ -20,6 +20,7 @@ This project demonstrates:
 - annotation-driven filters (`@Q`, `@QLike`, `@QList`, `@QLikeList`, `@QNil`, `@QNotNil`, `@QLogicalDelete`, `@QOrderBy`)
 - Hibernate filters with SQL subqueries connected to REST parameters (`@QFilter`)
 - custom filter contributors (`QueryableFilter`)
+- a custom CRUD override (`QueryableResource`)
 - REST lifecycle callbacks (`QueryableRsListener` with `@PrePersist`, `@PreUpdate`, `@PostPersist`, `@PostUpdate`, `@PostDelete`)
 - validation of creates and updates in lifecycle callbacks using REST exceptions
 - security via standard Quarkus configuration
@@ -31,23 +32,23 @@ applied by this extension.
 
 ## Prerequisites
 
-- Java 25+ (the Maven compiler targets Java 25)
+- Java 21+ (the Maven compiler targets Java 21)
 - Maven 3.9+ (or the included `./mvnw` wrapper)
-- the `io.quarkiverse.queryable:quarkus-queryable:3.0.0` extension (available on Maven Central)
+- the `io.quarkiverse.queryable:quarkus-queryable:3.17` extension (available on Maven Central)
 
 ## Step 1 — Scaffold the project
 
 To generate a matching project skeleton with the Quarkus Maven plugin:
 
 ```bash
-mvn io.quarkus.platform:quarkus-maven-plugin:3.39.5:create \
+mvn io.quarkus.platform:quarkus-maven-plugin:3.40.1:create \
     -DprojectGroupId=dev.queryable.tutorial \
     -DprojectArtifactId=quarkus-queryable-tutorial \
     -DnoCode
 ```
 
 This creates the Maven wrapper, the `pom.xml` with the Quarkus BOM
-(`io.quarkus.platform:quarkus-bom:3.39.5`), Dockerfiles and an empty
+(`io.quarkus.platform:quarkus-bom:3.40.1`), Dockerfiles and an empty
 `src/main/resources/application.properties`.
 
 ## Step 2 — Add the dependencies
@@ -58,7 +59,7 @@ Add the Queryable extension and its companions to [`pom.xml`](pom.xml):
 <dependency>
     <groupId>io.quarkiverse.queryable</groupId>
     <artifactId>quarkus-queryable</artifactId>
-    <version>3.0.0</version>
+    <version>3.17</version>
 </dependency>
 <!-- Required to serialize generated REST resources as JSON -->
 <dependency>
@@ -103,16 +104,15 @@ Entities live in [`src/main/java/dev/queryable/tutorial/model`](src/main/java/de
 [`Developer`](src/main/java/dev/queryable/tutorial/model/Developer.java),
 [`Team`](src/main/java/dev/queryable/tutorial/model/Team.java) and
 [`Project`](src/main/java/dev/queryable/tutorial/model/Project.java).
-`@QRs` marks an entity as a REST resource; Quarkus generates the endpoints at
-build time (augmentation + Gizmo bytecode) — no REST source files appear in the
-application.
+`@QRs` on `Team` and `Project` generates their REST resources at build time.
+For `Developer`, the annotation is on `DeveloperResource`, so its generated
+endpoints can also be customized.
 
 The central entity of the tutorial is `Developer`:
 
 ```java
 @Entity
 @Table(name = "developers")
-@QRs("/api/developers")
 @QOrderBy("surname asc")
 public class Developer extends PanacheEntityBase {
 
@@ -205,7 +205,6 @@ only the developers assigned to a given project. See
 ```java
 @Entity
 @Table(name = "developers")
-@QRs("/api/developers")
 @FilterDef(name = "Developer.project",
     parameters = @ParamDef(name = "project_uuid", type = String.class))
 @Filter(name = "Developer.project",
@@ -231,6 +230,32 @@ public List<String> developers_uuid = new ArrayList<>();
 the generated collection endpoint (and on the query that computes the
 `listSize` header). Hibernate owns the SQL condition and converts the parameter
 values; without the query parameter the filter is not activated.
+
+## Customizing a REST operation
+
+[`DeveloperResource`](src/main/java/dev/queryable/tutorial/service/rs/DeveloperResource.java)
+associates the entity and its String ID with the path. Its `create` override
+trims the name, delegates to the generated operation and adds a response header:
+
+```java
+@ApplicationScoped
+@QRs("/api/developers")
+public class DeveloperResource implements QueryableResource<Developer, String> {
+    @Override
+    public Response create(Developer developer, QueryableContext<Developer, String> context) {
+        if (developer.name != null) {
+            developer.name = developer.name.trim();
+        }
+        return Response.fromResponse(context.proceed())
+                .header("X-Queryable-Example", "custom-create")
+                .build();
+    }
+}
+```
+
+`proceed()` executes the standard create once, including the listener's
+validation and lifecycle callbacks. Without it, the override replaces the
+standard operation and its callbacks. Other CRUD methods remain generated.
 
 ## Step 6 — REST lifecycle callbacks
 
@@ -272,7 +297,8 @@ quarkus.http.auth.permission.developers-list.policy=authenticated
 ```
 
 [`import.sql`](src/main/resources/import.sql) seeds two teams, three developers
-(one logically deleted) and two projects with their members at startup.
+(one logically deleted) and two projects with their members at startup, including
+in the production profile used by native integration tests.
 
 ## Step 8 — Run the tests
 
@@ -287,6 +313,16 @@ endpoint:
 ```
 
 Expected result: `Tests run: 11, Failures: 0, Errors: 0, Skipped: 0`.
+
+To build and test natively on Linux with a compatible GraalVM or Mandrel:
+
+```bash
+./mvnw verify -Dnative
+```
+
+The native integration test runs the same suite against the native executable.
+On macOS, a container build produces a Linux executable; run its integration
+tests in a Linux environment rather than attempting to execute it on macOS.
 
 ## Run in dev mode
 
@@ -320,7 +356,7 @@ endpoints overview at <http://localhost:8080/q/dev-ui/endpoints> (see below).
 
 ## Generated API
 
-For every `@QRs` entity the extension generates the full CRUD + count + filtered
+For every entity exposed by `@QRs`, the extension generates CRUD + count + filtered
 collection `GET`. These are all the routes exposed by the three entities of this
 tutorial:
 
@@ -387,21 +423,23 @@ every route above is generated at build time from the annotated entities:
 
 ```text
 src/main/java/dev/queryable/tutorial/
-├── model/                  # @QRs entities: Developer, Team, Project
+├── model/                  # Developer, Team and Project entities
 └── service/
     ├── AuditSinkService.java  # collects post-commit audit events
     ├── filters/            # QueryableFilter contributors
     │   └── DeveloperFilter.java
     ├── listeners/          # QueryableRsListener lifecycle callbacks
     │   └── DeveloperListener.java
-    └── rs/                 # plain JAX-RS resources
+    └── rs/
+        ├── DeveloperResource.java  # QueryableResource override
         └── AuditServiceRs.java
 ```
 
 ## Documentation
 
-- [Getting started](https://github.com/queryabledev/quarkus-queryable#readme)
-- [Filters](https://github.com/queryabledev/quarkus-queryable/blob/main/docs/modules/ROOT/pages/filters.adoc)
-- [REST lifecycle](https://github.com/queryabledev/quarkus-queryable/blob/main/docs/modules/ROOT/pages/lifecycle.adoc)
-- [Security](https://github.com/queryabledev/quarkus-queryable/blob/main/docs/modules/ROOT/pages/security.adoc)
-- [Testing real applications](https://github.com/queryabledev/quarkus-queryable/blob/main/docs/modules/ROOT/pages/testing.adoc)
+- [Getting started](https://github.com/quarkiverse/quarkus-queryable#readme)
+- [Filters](https://github.com/quarkiverse/quarkus-queryable/blob/3.x/docs/modules/ROOT/pages/filters.adoc)
+- [REST lifecycle](https://github.com/quarkiverse/quarkus-queryable/blob/3.x/docs/modules/ROOT/pages/lifecycle.adoc)
+- [Custom REST resources](https://github.com/quarkiverse/quarkus-queryable/blob/3.x/docs/modules/ROOT/pages/custom-resources.adoc)
+- [Security](https://github.com/quarkiverse/quarkus-queryable/blob/3.x/docs/modules/ROOT/pages/security.adoc)
+- [Testing real applications](https://github.com/quarkiverse/quarkus-queryable/blob/3.x/docs/modules/ROOT/pages/testing.adoc)
