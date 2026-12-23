@@ -1,13 +1,13 @@
 # Quarkus 3 + Queryable 3 Tutorial
 
 > **Version line:** this repository targets **Quarkus 3.40.1** and the
-> **Queryable extension 3.17**. These are separate version numbers:
+> **Queryable extension 3.20**. These are separate version numbers:
 > Quarkus is the platform/BOM (`io.quarkus.platform:quarkus-bom`), while
 > Queryable is the extension (`io.quarkiverse.queryable:quarkus-queryable`).
 > This tutorial documents the Queryable **3.x** line.
 
 A complete, runnable example of the [Quarkus Queryable](https://github.com/quarkiverse/quarkus-queryable)
-extension (version **3.17**), following the tutorial at
+extension (version **3.20**), following the tutorial at
 [queryable.dev/quarkus-extension.html](https://queryable.dev/quarkus-extension.html).
 
 Queryable is a Quarkus extension that adds annotation-driven collection filters to
@@ -18,6 +18,7 @@ contributes the collection `GET` endpoint and its richer query language.
 This project demonstrates:
 
 - annotation-driven filters (`@Q`, `@QLike`, `@QList`, `@QLikeList`, `@QNil`, `@QNotNil`, `@QLogicalDelete`, `@QOrderBy`)
+- collection projections with the `fields` query parameter
 - Hibernate filters with SQL subqueries connected to REST parameters (`@QFilter`)
 - custom filter contributors (`QueryableFilter`)
 - a custom CRUD override (`QueryableResource`)
@@ -34,7 +35,7 @@ applied by this extension.
 
 - Java 21+ (the Maven compiler targets Java 21)
 - Maven 3.9+ (or the included `./mvnw` wrapper)
-- the `io.quarkiverse.queryable:quarkus-queryable:3.17` extension (available on Maven Central)
+- the `io.quarkiverse.queryable:quarkus-queryable:3.20` extension (available on Maven Central)
 
 ## Step 1 — Scaffold the project
 
@@ -59,7 +60,7 @@ Add the Queryable extension and its companions to [`pom.xml`](pom.xml):
 <dependency>
     <groupId>io.quarkiverse.queryable</groupId>
     <artifactId>quarkus-queryable</artifactId>
-    <version>3.17</version>
+    <version>3.20</version>
 </dependency>
 <!-- Required to serialize generated REST resources as JSON -->
 <dependency>
@@ -150,7 +151,7 @@ The annotation matrix, with the query parameters it enables on
 | `@QLike` | `like.surname=pi` | case-insensitive `LIKE %…%` |
 | `@QLikeList` | `like.tags=react,java` | `LIKE` over comma-separated values |
 | `@Q` | `obj.hiredOn=…`, `from.hiredOn=…`, `to.hiredOn=…` | equality and range filters |
-| `@QList` | `obj.team_uuid=team-1,team-2` | `IN (…)` |
+| `@QList` | `obj.team_uuid=team-1,team-2`, `in.team_uuid=team-1,team-2` | `IN (…)` |
 | `@QNil` | `nil.notes=1` | `IS NOT NULL` (legacy Queryable semantics) |
 | `@QNotNil(prefix = "notNil")` | `notNil.notes=1` | `IS NULL` (legacy Queryable semantics) |
 | `@QLogicalDelete` | `obj.active=false` | logical delete flag, defaults to active records |
@@ -158,6 +159,19 @@ The annotation matrix, with the query parameters it enables on
 
 Pagination is built in: `pageSize` and `startRow` query parameters, with
 `listSize` and `pageSize` response headers.
+
+## Project collection responses
+
+Use `fields` to return selected persistent properties for each item in a
+collection response. Property names are comma-separated; the response remains
+a list, and filtering, pagination and the `listSize` header are unchanged:
+
+```bash
+curl -u alice:secret 'http://localhost:8080/api/developers?fields=name,surname'
+```
+
+Each result contains only `name` and `surname`. Unknown or empty field names
+return HTTP 400. Without `fields`, the complete entity response is unchanged.
 
 ## Step 4 — Custom filter contributor
 
@@ -303,8 +317,8 @@ in the production profile used by native integration tests.
 ## Step 8 — Run the tests
 
 [`QueryableTutorialTest`](src/test/java/dev/queryable/tutorial/QueryableTutorialTest.java)
-exercises security, the filter matrix, the Hibernate `@QFilter` project
-subquery, the custom contributor, team filtering with dynamically created
+exercises security, the filter matrix, projections, the Hibernate `@QFilter`
+project subquery, the custom contributor, team filtering with dynamically created
 developers, pagination, lifecycle hooks, validation, OpenAPI and the count
 endpoint:
 
@@ -312,7 +326,7 @@ endpoint:
 ./mvnw clean test
 ```
 
-Expected result: `Tests run: 11, Failures: 0, Errors: 0, Skipped: 0`.
+Expected result: `Tests run: 12, Failures: 0, Errors: 0, Skipped: 0`.
 
 To build and test natively on Linux with a compatible GraalVM or Mandrel:
 
@@ -336,6 +350,8 @@ Then try the generated API (user `alice`, password `secret`):
 # collection GET with Queryable filters
 curl -u alice:secret 'http://localhost:8080/api/developers?like.surname=pi'
 curl -u alice:secret 'http://localhost:8080/api/developers?obj.team_uuid=team-1'
+curl -u alice:secret 'http://localhost:8080/api/developers?in.team_uuid=team-1'
+curl -u alice:secret 'http://localhost:8080/api/developers?fields=name,surname'
 curl -u alice:secret 'http://localhost:8080/api/developers?from.hiredOn=2026-01-01&to.hiredOn=2026-12-31'
 curl -u alice:secret 'http://localhost:8080/api/developers?search=ross&orderBy=name desc&pageSize=10'
 
@@ -372,7 +388,7 @@ GET    /api/developers              ?obj.uuid=&like.name=&like.surname=&obj.team
                                     &obj.hiredOn=&from.hiredOn=&to.hiredOn=
                                     &nil.notes=&notNil.notes=&obj.active=
                                     &obj.project_uuid=&search=
-                                    &orderBy=&pageSize=&startRow=
+                                    &fields=&orderBy=&pageSize=&startRow=
 ```
 
 [`Team`](src/main/java/dev/queryable/tutorial/model/Team.java) — `/api/teams`:
@@ -407,8 +423,8 @@ DELETE /test/audit
 
 ## OpenAPI and Dev UI
 
-All generated routes are documented in OpenAPI (including the Queryable filter
-parameters, which appear on the collection `GET` operations):
+All generated routes are documented in OpenAPI (including Queryable filter and
+`fields` parameters, which appear on the collection `GET` operations):
 
 - OpenAPI schema: <http://localhost:8080/q/openapi>
 - Swagger UI: <http://localhost:8080/q/swagger-ui>
